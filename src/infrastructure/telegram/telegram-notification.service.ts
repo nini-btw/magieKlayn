@@ -13,10 +13,16 @@
  *   chat ID) can't fail order creation.
  */
 
-import type { INotificationService } from "@/domain/ports/notifications";
+import type {
+  INotificationService,
+  SupplierOrderSendResult,
+} from "@/domain/ports/notifications";
 import type { Order } from "@/domain/entities/order";
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
+
+// Telegram's limit is 4096; the margin leaves room for HTML escaping.
+const MAX_MESSAGE_LENGTH = 3500;
 
 export class TelegramNotificationService implements INotificationService {
   private readonly botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -47,7 +53,45 @@ export class TelegramNotificationService implements INotificationService {
     );
   }
 
-  private async sendToChat(chatId: string, text: string): Promise<void> {
+  async sendSupplierOrder(text: string): Promise<SupplierOrderSendResult> {
+    if (!this.botToken || this.ownerChatIds.length === 0) {
+      return "not_configured";
+    }
+
+    const messages = this.splitMessage(text).map((part) =>
+      this.escapeHtml(part),
+    );
+    const delivered = await Promise.all(
+      this.ownerChatIds.map(async (chatId) => {
+        // One at a time, so the parts arrive in order.
+        for (const message of messages) {
+          if (!(await this.sendToChat(chatId, message))) return false;
+        }
+        return true;
+      }),
+    );
+    // One stale chat ID must not make a delivered order look failed; the
+    // failing chat is already logged by sendToChat.
+    return delivered.some(Boolean) ? "sent" : "failed";
+  }
+
+  /** Splits on line breaks; no single line can reach the limit. */
+  private splitMessage(text: string): string[] {
+    const parts: string[] = [];
+    let current = "";
+    for (const line of text.split("\n")) {
+      if (current && current.length + line.length + 1 > MAX_MESSAGE_LENGTH) {
+        parts.push(current);
+        current = line;
+      } else {
+        current = current ? `${current}\n${line}` : line;
+      }
+    }
+    return [...parts, current];
+  }
+
+  /** Returns whether Telegram accepted the message. */
+  private async sendToChat(chatId: string, text: string): Promise<boolean> {
     try {
       const response = await fetch(
         `${TELEGRAM_API_BASE}/bot${this.botToken}/sendMessage`,
@@ -59,6 +103,7 @@ export class TelegramNotificationService implements INotificationService {
             text,
             parse_mode: "HTML",
           }),
+          signal: AbortSignal.timeout(10_000),
         },
       );
 
@@ -67,11 +112,13 @@ export class TelegramNotificationService implements INotificationService {
           `[TelegramNotificationService] Telegram API error for chat ${chatId} (${response.status}): ${await response.text()}`,
         );
       }
+      return response.ok;
     } catch (error) {
       console.error(
         `[TelegramNotificationService] Failed to send notification to chat ${chatId}:`,
         error,
       );
+      return false;
     }
   }
 

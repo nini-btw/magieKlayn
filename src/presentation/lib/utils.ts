@@ -40,6 +40,20 @@ export function formatDate(date: Date | string): string {
 }
 
 /**
+ * Supplier order date in the admin's language. Time zone and digits are
+ * fixed so the server (UTC) and the browser render the same text.
+ */
+export function formatSupplierOrderDate(date: string, locale: string): string {
+  const tag = { ar: "ar-DZ-u-nu-latn", fr: "fr-FR" }[locale] ?? "en-GB";
+  return new Date(date).toLocaleDateString(tag, {
+    timeZone: "Africa/Algiers",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+/**
  * Generate slug from string
  */
 export function slugify(str: string): string {

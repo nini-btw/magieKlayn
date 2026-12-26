@@ -260,7 +260,8 @@ magie_klayn/
 │   │       ├── AdminSidebar.tsx / AdminSidebarWrapper.tsx / AdminTopBar.tsx
 │   │       ├── page.tsx                  Dashboard (stats, recent orders/products)
 │   │       ├── orders/page.tsx           Order management table
-│   │       └── products/page.tsx          Product management table
+│   │       ├── products/page.tsx          Product management table
+│   │       └── supplier-orders/           Supplier orders: list, new/ (?from= duplicates), [id]/
 │   ├── api-docs/page.tsx              Swagger UI (swagger-ui-react, dynamic/no-SSR) against /api/openapi
 │   └── api/                            Route Handlers (JSON API)
 │       ├── admin/products/route.ts       GET admin: all products incl. inactive
@@ -269,6 +270,7 @@ magie_klayn/
 │       │   ├── wilayas/route.ts
 │       │   ├── communes/[wilayaCode]/route.ts
 │       │   └── stopdesk-centers/[wilayaCode]/route.ts   (live Yalidine call)
+│       ├── supplier-orders/              Admin: GET/POST, [id] PUT/DELETE, [id]/telegram, [id]/mark-sent
 │       ├── orders/
 │       │   ├── route.ts                  GET (admin, filtered) / POST (public checkout)
 │       │   ├── [id]/route.ts              GET/PUT/DELETE (admin)
@@ -503,6 +505,18 @@ Note: an `address` column existed in an early migration and was dropped in a lat
 
 Indexes: `idx_delivery_zones_wilaya_code` (btree on `wilaya_code`); `idx_delivery_zones_wilaya_commune` (**unique**, on `wilaya_code` + `commune_name_ascii`) — this is the real uniqueness guarantee (an earlier named constraint was dropped in favor of this index).
 
+**`supplier_orders`** (migration `0014`)
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `status` | `supplier_order_status` enum (`draft`, `sent`), default `draft` | |
+| `note` | `text` NOT NULL, default `''` | Added at the end of the supplier's message |
+| `items` | `jsonb` NOT NULL | Snapshot `[{ productId, productName, sizeMl, boxes }]`; `boxes` are boxes of 12 bottles (`PIECES_PER_BOX`) |
+| `sent_at` | `timestamptz`, nullable | |
+| `created_at` / `updated_at` | `timestamptz` NOT NULL, default `now()` | Index `idx_supplier_orders_created_at` |
+
+**Row-Level Security** is on for every table with no policies (`.enableRLS()` in `schema.ts`), so Supabase's public API key can't read or write any row. The app connects as the table owner, which RLS doesn't restrict. Keep `.enableRLS()` on every new table.
+
 ### ERD (text form)
 
 ```
@@ -522,7 +536,7 @@ admin_users  — standalone table, joined to Supabase Auth users by email at the
 
 ### Migrations
 Two parallel mechanisms coexist (see [§3](#3-architecture-decisions--trade-offs) and [§20](#20-known-issues--technical-debt) for the risk this creates):
-1. **Drizzle Kit-generated**: `drizzle/0000_bored_shadow_king.sql` through `drizzle/0013_polite_punisher.sql`, with matching `meta/*_snapshot.json` files and a `_journal.json` tracking them. Run via `npm run db:generate` (create from schema diff) and `npm run db:migrate` (apply) or `npm run db:push` (direct schema push, skipping migration files — convenient for local dev, riskier for tracked history). **In practice, neither `db:migrate` nor `db:push` reliably completes against this project's Supabase database** — `db:migrate` hangs/fails against the transaction-mode pooler (advisory-lock based), and `db:push` (as of migration `0012`) crashes during its own schema-introspection step with a drizzle-kit bug parsing an existing CHECK constraint, unrelated to whatever column is actually being added. The working fallback (used for `0013`, `0012`, and several before it): apply the raw SQL directly via a one-off `postgres` client script, then manually insert a matching row (sha256 hash of the migration file + the journal's `when` timestamp) into `drizzle.__drizzle_migrations` so Drizzle's own bookkeeping stays consistent for the next `db:generate`.
+1. **Drizzle Kit-generated**: `drizzle/0000_bored_shadow_king.sql` through `drizzle/0014_supplier_orders.sql`, with matching `meta/*_snapshot.json` files and a `_journal.json` tracking them. Run via `npm run db:generate` (create from schema diff) and `npm run db:migrate` (apply) or `npm run db:push` (direct schema push, skipping migration files — convenient for local dev, riskier for tracked history). **In practice, neither `db:migrate` nor `db:push` reliably completes against this project's Supabase database** — `db:migrate` hangs/fails against the transaction-mode pooler (advisory-lock based), and `db:push` (as of migration `0012`) crashes during its own schema-introspection step with a drizzle-kit bug parsing an existing CHECK constraint, unrelated to whatever column is actually being added. The working fallback (used for `0014`, `0013`, `0012`, and several before it): apply the raw SQL directly via a one-off `postgres` client script, then manually insert a matching row (sha256 hash of the migration file + the journal's `when` timestamp) into `drizzle.__drizzle_migrations` so Drizzle's own bookkeeping stays consistent for the next `db:generate`.
 2. **Hand-written, untracked by Drizzle Kit**: `src/infrastructure/db/migrations/add_delivery_zones.sql` and `make_delivery_zone_id_not_null.sql` — must be applied manually (e.g. via `scripts/apply-migration.ts` or a direct `psql`/Supabase SQL editor run); there is no automated step that guarantees these ran.
 
 ### Seed data / fixtures
@@ -636,6 +650,14 @@ All routes are Next.js Route Handlers under `app/api/`. Response envelope conven
 - Response `200`: `{ success: true, data: StopdeskCenter[] }`.
 - Auth: none.
 - Note: this route's folder used to be capitalized `[WilayaCode]`, which silently broke it (every request returned a 400 `"Invalid wilaya code"` because the handler destructured the lowercase `wilayaCode` key that never matched) — fixed by renaming the folder to lowercase, matching the sibling `communes/[wilayaCode]` route.
+
+### Supplier orders
+
+All admin-only. Body for create/replace: `{ note?, items: [{ productId, productName, sizeMl, boxes }] }`, 1–200 different products, validated by `src/domain/validation/supplier-order.schema.ts`.
+- **`GET /api/supplier-orders`** — list, newest first. **`POST`** — create a draft (`201`).
+- **`PUT /api/supplier-orders/[id]`** — replace note and items. **`DELETE`** — delete.
+- **`POST /api/supplier-orders/[id]/telegram`** — builds the message from the *saved* order, sends it to every `TELEGRAM_OWNER_CHAT_ID` chat, then marks it sent. `503` `not_configured` or `502` `failed` leave the status unchanged; one working chat counts as sent.
+- **`POST /api/supplier-orders/[id]/mark-sent`** — mark sent by hand, after WhatsApp or copy.
 
 ### Uploads
 
@@ -865,7 +887,7 @@ Beyond this base palette, **the site is deliberately color-led at the product le
 | **Supabase Auth** | Admin session/cookie management | `@supabase/ssr` (`createServerClient`), `@supabase/supabase-js` (`createClient`, admin API) | `src/infrastructure/auth/supabase-auth.ts` |
 | **Supabase Storage** | Product image hosting (bucket `"magieKlayn"`) | `@supabase/supabase-js` storage client | `src/infrastructure/storage/supabase-storage.ts`, invoked by `POST /api/upload` |
 | **Yalidine** | Algerian last-mile courier — wilaya/commune reference data, delivery fees, stop-desk center lookup, parcel creation, COD collection | Custom hand-written HTTP client (`fetch`-based, no official SDK) with retry/backoff and rate-limit-aware throttling | `src/infrastructure/yalidine/client.ts`, consumed by `config.ts`, `stopdesk-resolver.ts`, `zone-sync-helpers.ts`, `scripts/create-parcel.ts`, and the public `app/api/delivery/*` routes |
-| **Telegram Bot API** | Real-time new-order alerts to the store owner's phone | Raw `fetch()` against the Bot API's `sendMessage` endpoint | `src/infrastructure/telegram/telegram-notification.service.ts`, invoked by `POST /api/orders` and the `createOrder` server action |
+| **Telegram Bot API** | Real-time new-order alerts to the store owner's phone; supplier orders sent from the admin | Raw `fetch()` against the Bot API's `sendMessage` endpoint | `src/infrastructure/telegram/telegram-notification.service.ts`, invoked by `POST /api/orders`, the `createOrder` server action and `POST /api/supplier-orders/[id]/telegram` |
 | **Sentry** | Error monitoring (client, server, edge runtimes) + source-map upload at build time | `@sentry/nextjs`, `@sentry/react` | `instrumentation.ts`, `instrumentation-client.ts`, `sentry.server.config.ts`, `sentry.edge.config.ts`, `next.config.ts` (`withSentryConfig`), `app/global-error.tsx` |
 | **Vercel** | Hosting/deployment platform | N/A (platform, not an SDK) | Implicit — `automaticVercelMonitors: true` in Sentry config, default `NEXT_PUBLIC_SITE_URL` points at a `.vercel.app` domain |
 | **Google Fonts** | Webfonts (Comfortaa, Noto Kufi Arabic) | `next/font/google` (self-hosted/optimized by Next at build time, not a runtime third-party call) | `app/layout.tsx` |
@@ -876,7 +898,7 @@ No payment provider integration exists (Yalidine handles cash-on-delivery collec
 
 ## 16. Testing
 
-**A Jest test suite exists** (`jest.config.ts`, `jest.setup.ts`), added after this section documented its absence — 214 tests across 25 suites at time of writing. Configured via `next/jest` (per this Next.js version's own docs at `node_modules/next/dist/docs/01-app/02-guides/testing/jest.md`), split into two Jest `projects`:
+**A Jest test suite exists** (`jest.config.ts`, `jest.setup.ts`), added after this section documented its absence — 248 tests across 30 suites at time of writing. Configured via `next/jest` (per this Next.js version's own docs at `node_modules/next/dist/docs/01-app/02-guides/testing/jest.md`), split into two Jest `projects`:
 
 - **`node` project** — `src/domain/**`, `src/application/**`, `src/infrastructure/**`, `app/api/**` (all matched by `*.test.ts`). Runs under Node, not jsdom, because `app/api/**/route.ts` handlers use the Web Fetch API (`Request`/`Response`/`Headers` from Node's own undici), not a DOM.
 - **`jsdom` project** — `src/presentation/**` (`*.test.ts`/`*.test.tsx`). Runs under jsdom for React Testing Library component tests. Needed a `transformIgnorePatterns` override beyond what `next/jest` provides by default, since `next-intl`/`use-intl`/`@formatjs`/`intl-messageformat` ship pure ESM in `node_modules` and `next/jest` only lets custom config *append* to its default ignore pattern, not replace it — see the comment in `jest.config.ts` for the mechanics.

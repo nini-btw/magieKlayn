@@ -34,6 +34,12 @@ What's automated: delivery-fee calculation, courier parcel creation, order alert
 - After: the parcel is created via API the instant the order is confirmed, tracking number attached automatically.
 - Estimate: cuts a multi-step manual re-entry process (with real risk of typos) down to zero extra steps for the owner.
 
+**Capability: Supplier orders by the box**
+- Benefit: restocking is a few taps in the admin, not a message typed by hand.
+- Before: writing the list for the supplier manually and working out bottles per box.
+- After: pick fragrances in boxes of 12, totals are automatic, and the order goes out through the store's Telegram bot, WhatsApp or copy.
+- Estimate: removes the counting step and keeps a history to duplicate next time.
+
 **Capability: Trilingual, no-account storefront**
 - Benefit: reaches French-, Arabic-, and English-reading customers on one URL, and removes the signup friction that causes cart abandonment.
 - Before: either a single-language page or a heavier platform requiring account creation before checkout.

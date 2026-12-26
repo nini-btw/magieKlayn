@@ -13,6 +13,7 @@ import type {
 } from "../entities/order";
 
 import type { DeliveryZone } from "../entities/delivery";
+import type { SupplierOrder, SupplierOrderInput } from "../entities/supplier-order";
 
 /**
  * Product repository interface
@@ -156,4 +157,18 @@ export interface IStorageService {
    * Get public URL for path
    */
   getPublicUrl(path: string): string;
+}
+
+/**
+ * Supplier (restock) order repository interface.
+ * Methods returning null mean the order doesn't exist.
+ */
+export interface ISupplierOrderRepository {
+  /** Newest first */
+  getAll(): Promise<SupplierOrder[]>;
+  getById(id: string): Promise<SupplierOrder | null>;
+  create(input: SupplierOrderInput): Promise<SupplierOrder>;
+  update(id: string, input: SupplierOrderInput): Promise<SupplierOrder | null>;
+  markSent(id: string): Promise<SupplierOrder | null>;
+  delete(id: string): Promise<void>;
 }

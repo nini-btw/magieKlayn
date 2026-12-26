@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboardIcon,
   PackageIcon,
+  TruckIcon,
   ShoppingBagIcon,
   LogOutIcon,
   UserIcon,
@@ -45,6 +46,11 @@ export const AdminSidebar: React.FC<{
       href: "/admin/products",
       icon: PackageIcon,
       labelKey: "admin.sidebar.products",
+    },
+    {
+      href: "/admin/supplier-orders",
+      icon: TruckIcon,
+      labelKey: "admin.sidebar.supplierOrders",
     },
   ];
 
@@ -100,7 +106,10 @@ export const AdminSidebar: React.FC<{
         <nav className="admin-nav">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = pathname === item.href;
+            // "/admin" is a prefix of every page, so it only matches exactly.
+            const isActive =
+              pathname === item.href ||
+              (item.href !== "/admin" && pathname.startsWith(`${item.href}/`));
 
             return (
               <Link

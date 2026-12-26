@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Added
+- **Supplier orders** (`/admin/supplier-orders`, sidebar "Fournisseur") — what the store orders
+  from its supplier, in full boxes of 12 bottles. Pick fragrances, add a note, then send through
+  the same Telegram bot and chats as new-order alerts, or by WhatsApp or copy. The message is
+  always in French. Orders are saved as draft/sent and can be reopened, duplicated or deleted. An
+  order is marked sent by Telegram only after Telegram accepts the message.
+- New `supplier_orders` table (migration `0014_supplier_orders`) and `/api/supplier-orders*`
+  routes, all admin-only.
+
+### Security
+- **Row-Level Security is on for every table**, with no policies, so Supabase's public API key can
+  no longer read or write any row. It was turned on directly in the live database on 2026-12-26;
+  the schema and migration `0014` now record it. The app is unaffected: it connects as the owner.
+
+
 ### Changed
 - **Admin sidebar/orders-table UI/UX polish pass** — a refinement of the existing collapsible
   sidebar and orders table (no redesign, no route/API/DB/auth changes):

@@ -10,6 +10,10 @@
  * extra fee. This is enforced at the domain/cart-rules layer, not as a
  * DB constraint — the DB just stores the choice once the domain layer
  * has validated it's allowed.
+ *
+ * Every table has Row-Level Security on with no policies: Supabase's public
+ * API key can then read and write nothing. The app is unaffected because it
+ * connects as the table owner. Keep `.enableRLS()` on any new table.
  */
 
 import {
@@ -25,6 +29,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { SupplierOrderItem } from "@/domain/entities/supplier-order";
 
 /**
  * Order status enum
@@ -60,6 +65,11 @@ export const packagingTypeEnum = pgEnum("packaging_type", [
   "luxury_coffret",
 ]);
 
+export const supplierOrderStatusEnum = pgEnum("supplier_order_status", [
+  "draft",
+  "sent",
+]);
+
 /**
  * Products table (fragrances)
  * Single product type in this brand — no /box-style type split needed.
@@ -86,7 +96,7 @@ export const products = pgTable("products", {
   inspiredBy: varchar("inspired_by", { length: 255 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}).enableRLS();
 
 /**
  * Orders table
@@ -133,7 +143,7 @@ export const orders = pgTable("orders", {
   deletedAt: timestamp("deleted_at"), // soft delete
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}).enableRLS();
 
 /**
  * Order items table
@@ -151,7 +161,7 @@ export const orderItems = pgTable("order_items", {
   productColorHex: varchar("product_color_hex", { length: 7 }), // snapshot, in case the fragrance's color is ever updated later
   quantity: integer("quantity").notNull(),
   priceSnapshot: integer("price_snapshot").notNull(),
-});
+}).enableRLS();
 
 /**
  * Admin users table
@@ -168,7 +178,7 @@ export const adminUsers = pgTable("admin_users", {
   // hasn't logged in since this column was added. See
   // src/infrastructure/auth/supabase-auth.ts's adminLogin().
   supabaseAuthSecret: varchar("supabase_auth_secret", { length: 255 }),
-});
+}).enableRLS();
 
 /**
  * Delivery zones table — unchanged from Phase 0
@@ -194,7 +204,29 @@ export const deliveryZones = pgTable(
       table.communeNameAscii,
     ),
   ],
-);
+).enableRLS();
+
+/**
+ * Supplier (restock) orders — what the store orders from its supplier.
+ * Items are a jsonb snapshot, always read and written as a whole.
+ */
+export const supplierOrders = pgTable(
+  "supplier_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    status: supplierOrderStatusEnum("status").default("draft").notNull(),
+    note: text("note").default("").notNull(),
+    items: jsonb("items").$type<SupplierOrderItem[]>().notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("idx_supplier_orders_created_at").on(table.createdAt)],
+).enableRLS();
 
 /**
  * Type definitions
@@ -209,3 +241,4 @@ export type AdminUser = typeof adminUsers.$inferSelect;
 export type NewAdminUser = typeof adminUsers.$inferInsert;
 export type DeliveryZone = typeof deliveryZones.$inferSelect;
 export type NewDeliveryZone = typeof deliveryZones.$inferInsert;
+export type SupplierOrderRow = typeof supplierOrders.$inferSelect;
